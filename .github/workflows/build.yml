@@ -1,7 +1,7 @@
-name: Adreno 840 ARM64 WDDM and Turnip
+name: Droid-VM wingpu ARM64 baseline
 on:
   push:
-    branches: [adreno840-diag, adreno840-mpo3]
+    branches: [upstream-wingpu-1217]
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arch: [arm64, arm64ec, x86]
+        arch: [arm64]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -89,14 +89,12 @@ jobs:
       - name: Fetch sources
         run: |
           scripts/fetch-sources.sh
-          test "$(git -C src/mesa rev-parse HEAD)" = 94b718ca87ff83a581bea4db3d6ee04c22b586f9
-          test "$(git -C src/virtio-drivers-windows-rs rev-parse HEAD)" = e29bdd5f7916f6671759210c438525149a3b0fc2
-          # Adreno 840 diagnostic build. Use serialized binning to isolate BV faults.
-          sed -i 's/if (TU_DEBUG(NO_CONCURRENT_BINNING))/if (!TU_DEBUG(FORCE_CONCURRENT_BINNING))/' src/mesa/src/freedreno/vulkan/tu_device.cc
-          grep -F 'if (!TU_DEBUG(FORCE_CONCURRENT_BINNING))' src/mesa/src/freedreno/vulkan/tu_device.cc
-          cp src/REVISIONS.md src/REVISIONS.orig
-          echo "Adreno 840: concurrent binning default off, diagnostic KMD" >> src/REVISIONS.md
-
+          for spec in mesa:948348eea2 virtio-drivers-windows-rs:3094b5efb6 virtio-d3d11:e9221bc1df virtio-d3d12:77989c08; do
+            dir="src/${spec%:*}"
+            sha="$(git -C "$dir" rev-parse HEAD)"
+            [[ "$sha" == "${spec#*:}"* ]]
+            git -C "$dir" diff --exit-code --ignore-submodules
+          done
       - name: Build
         run: |
           ARCH=${{ matrix.arch }} scripts/build.sh
@@ -131,7 +129,7 @@ jobs:
       - name: Package, sign, build installer
         shell: pwsh
         env:
-          RUN_NUMBER: "8402"
+          RUN_NUMBER: "8410"
         run: ./scripts/package.ps1
 
       - uses: actions/upload-artifact@v4
