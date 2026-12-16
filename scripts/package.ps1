@@ -1,4 +1,4 @@
-﻿# Runs on windows-latest: builds the driver package from Linux artifacts,
+# Runs on windows-latest: builds the driver package from Linux artifacts,
 # creates the catalog, test-signs everything and compiles the installers.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -17,6 +17,7 @@ Copy-Item "$a64\virtio_wddm_rs.sys", "$a64\dx11um_virtio.dll", "$a64\dx12um_virt
           "$a64\vulkan_freedreno.dll", "$a64\droidvm_vulkan.dll", "$a64\glum_virtio.dll" $drv
 Copy-Item package\freedreno_icd.aarch64.json $drv
 
+Copy-Item "$a64\virtio_wddm_rs_diag.sys" "$drv\virtio_wddm_rs.sys" -Force
 # ---- INF
 $inf = Get-Content package\virtio_wddm_rs.inx -Raw
 $inf = $inf.Replace('%%BUILDDATE%%', (Get-Date).ToUniversalTime().ToString('MM/dd/yyyy'))
@@ -41,7 +42,7 @@ $signtool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin' -Recurse 
 if (-not $inf2cat -or -not $signtool) { throw "Inf2Cat=$inf2cat signtool=$signtool" }
 
 # ---- certificate: repo secret if present, otherwise a fresh test cert
-$subject = 'CN=DroidVM GPU Test (unofficial build)'
+$subject = 'CN=DroidVM 840 diagnostic test'
 $pfx = Join-Path $stage 'sign.pfx'
 $pw = if ($env:SIGN_PFX_PASSWORD) { $env:SIGN_PFX_PASSWORD } else { [guid]::NewGuid().ToString() }
 if ($env:SIGN_PFX_BASE64) {
@@ -65,89 +66,5 @@ Sign (Get-ChildItem $drv -Include *.sys, *.dll -Recurse).FullName
 if ($LASTEXITCODE) { throw 'Inf2Cat failed' }
 Sign (Join-Path $drv 'virtio_wddm_rs.cat')
 
-# ---- VirtIO-Media (VPU decode + encode MFTs)
-$media = Join-Path $stage 'media'
-$mediaSys = Join-Path $a64 'virtio_media.sys'
-$mediaInf = Join-Path $a64 'virtio_media.inf'
-if ((Test-Path $mediaSys) -and (Test-Path $mediaInf)) {
-    New-Item -ItemType Directory -Force $media | Out-Null
-    Copy-Item $mediaSys, $mediaInf $media
-    foreach ($f in @('mft_h264_encoder_arm64.dll', 'mft_hevc_encoder_arm64.dll')) {
-        $p = Join-Path $a64 $f
-        if (-not (Test-Path $p)) { throw "Missing ARM64 MFT: $p" }
-        Copy-Item $p $media
-    }
-    $x86Out = Join-Path $root 'bin\bin-x86\out\x86'
-    foreach ($f in @('mft_h264_encoder_x86.dll', 'mft_hevc_encoder_x86.dll')) {
-        $p = Join-Path $x86Out $f
-        if (-not (Test-Path $p)) { throw "Missing x86 MFT: $p" }
-        Copy-Item $p $media
-    }
-    Sign (Get-ChildItem $media -Include *.sys, *.dll -Recurse).FullName
-    & $inf2cat.FullName /driver:$media /os:10_GE_ARM64 /uselocaltime
-    if ($LASTEXITCODE) { throw 'Inf2Cat (virtio_media) failed' }
-    Sign (Join-Path $media 'virtio_media.cat')
-}
-
-# ---- installers
-Copy-Item package\install.ps1, package\uninstall.ps1, package\setup.iss, package\uninstall.iss, package\README-install.txt $stage
-Copy-Item LICENSE (Join-Path $stage 'LICENSE.txt')
-$iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
-if (-not $iscc) { choco install innosetup -y --no-progress | Out-Null; $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
-Push-Location $stage
-foreach ($iss in 'setup.iss', 'uninstall.iss') { & $iscc /Q "/DAppVersion=$version" $iss; if ($LASTEXITCODE) { throw "ISCC $iss failed" } }
-Pop-Location
-# ---- diagnostic variant: same package, KMD built with bringup-diagnostics
-$diagSys = Join-Path $a64 'virtio_wddm_rs_diag.sys'
-if (Test-Path $diagSys) {
-    $drvDiag = Join-Path $stage 'driver-diag'
-    Copy-Item $drv $drvDiag -Recurse
-    Remove-Item (Join-Path $drvDiag 'virtio_wddm_rs.cat')
-    Copy-Item $diagSys (Join-Path $drvDiag 'virtio_wddm_rs.sys') -Force
-    Sign (Join-Path $drvDiag 'virtio_wddm_rs.sys')
-    & $inf2cat.FullName /driver:$drvDiag /os:10_GE_ARM64 /uselocaltime
-    if ($LASTEXITCODE) { throw 'Inf2Cat (diag) failed' }
-    Sign (Join-Path $drvDiag 'virtio_wddm_rs.cat')
-    Push-Location $stage
-    Rename-Item driver driver-normal; Rename-Item driver-diag driver
-    & $iscc /Q "/DAppVersion=$version-diag" "/DOutName=DroidVM-GPU-Setup-diag" setup.iss
-    if ($LASTEXITCODE) { throw 'ISCC diag failed' }
-    Rename-Item driver driver-diag; Rename-Item driver-normal driver
-    Pop-Location
-    Sign (Join-Path $stage 'DroidVM-GPU-Setup-diag.exe')
-    Copy-Item (Join-Path $stage 'DroidVM-GPU-Setup-diag.exe') $dist
-}
-Sign (Join-Path $stage 'DroidVM-GPU-Setup.exe'), (Join-Path $stage 'DroidVM-GPU-Uninstall.exe')
-
-Copy-Item (Join-Path $stage 'DroidVM-GPU-Setup.exe'), (Join-Path $stage 'DroidVM-GPU-Uninstall.exe') $dist
-Copy-Item tools\DroidVM-GPU-Logs.cmd $dist
-$zipPaths = @($drv, (Join-Path $stage 'DroidVM-GPU-Test.cer'), 'package\install.ps1', 'package\uninstall.ps1')
-if (Test-Path $media) { $zipPaths += $media }
-Compress-Archive -Path $zipPaths -DestinationPath (Join-Path $dist 'DroidVM-GPU-driver.zip')
-Get-ChildItem $dist -File | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name } |
-    Set-Content (Join-Path $dist 'SHA256SUMS.txt')
-
-$rev = Get-ChildItem bin -Recurse -Filter REVISIONS.md | Select-Object -First 1
-@"
-**Неофициальная** сборка драйвера VirtIO-GPU для Windows 11 ARM64 (DroidVM).
-Авторы драйвера: anonymix007 и команда DroidVM. Лицензия AGPL-3.0, не для продажи.
-
-> Перед установкой сделайте клон диска ВМ. Подписано тестовым сертификатом
-> (``$($cert.Thumbprint)``), установщик включает TESTSIGNING.
-
-- ``DroidVM-GPU-Setup.exe`` — установка (сертификат + драйвер, перезагрузка)
-- ``DroidVM-GPU-Setup-diag.exe`` — то же, но драйвер ядра пишет шаги запуска в реестр (HKLM\\SYSTEM\\CurrentControlSet\\Services\\VirtioGpu\\Parameters\\Bringup)
-- ``DroidVM-GPU-Uninstall.exe`` — откат
-- ``DroidVM-GPU-driver.zip`` — тот же пакет для ручной установки (pnputil)
-
-Состав: ARM64 — KMD, D3D11 (DXVK), D3D12 (vkd3d-proton), Vulkan (Turnip), Vulkan-Loader.
-Пара KMD/UMD собрана из разных коммитов (UMD — со своим ``virtio_wddm_uapi.h``,
-KMD — со своим ``uapi.rs``); совместимость проверена по разбору размеров private data
-в adapter.rs (+12/+32 байта). **На устройстве ещё не тестировалось.**
-
-Venus (vulkan_virtio.dll) в публичных исходниках не собирается под Windows — не включён.
-
-Исходники:
-$(if ($rev) { Get-Content $rev.FullName -Raw })
-"@ | Set-Content (Join-Path $dist 'RELEASE_NOTES.md') -Encoding utf8
-Get-ChildItem $dist
+Compress-Archive -Path $drv, (Join-Path $stage 'DroidVM-GPU-Test.cer') -DestinationPath "$dist\GPU840.zip"
+Get-FileHash "$dist\GPU840.zip" | Format-List

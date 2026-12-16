@@ -1,19 +1,10 @@
-name: build
-
+name: Adreno 840 ARM64 WDDM and Turnip
 on:
   push:
-    branches: [main, master, 'claude/**']
-    paths-ignore: ['README.md', 'docs/**', 'tools/**', '.github/workflows/app.yml', 'CLAUDE.md', 'AGENTS.md', 'host/**', '.github/workflows/host.yml']
+    branches: [adreno840-diag]
   workflow_dispatch:
-    inputs:
-      release:
-        description: 'Publish a GitHub release'
-        type: boolean
-        default: true
-
 permissions:
-  contents: write
-
+  contents: read
 concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
@@ -28,6 +19,8 @@ jobs:
         arch: [arm64, arm64ec, x86]
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Load versions
         run: cat versions.env | grep -v '^#' >> "$GITHUB_ENV"
@@ -94,7 +87,15 @@ jobs:
         run: scripts/setup-winsdk.sh winsdk
 
       - name: Fetch sources
-        run: scripts/fetch-sources.sh
+        run: |
+          scripts/fetch-sources.sh
+          test "$(git -C src/mesa rev-parse HEAD)" = 94b718ca87ff83a581bea4db3d6ee04c22b586f9
+          test "$(git -C src/virtio-drivers-windows-rs rev-parse HEAD)" = e29bdd5f7916f6671759210c438525149a3b0fc2
+          # Adreno 840 diagnostic build. Use serialized binning to isolate BV faults.
+          sed -i 's/if (TU_DEBUG(NO_CONCURRENT_BINNING))/if (!TU_DEBUG(FORCE_CONCURRENT_BINNING))/' src/mesa/src/freedreno/vulkan/tu_device.cc
+          grep -F 'if (!TU_DEBUG(FORCE_CONCURRENT_BINNING))' src/mesa/src/freedreno/vulkan/tu_device.cc
+          cp src/REVISIONS.md src/REVISIONS.orig
+          echo "Adreno 840: concurrent binning default off, diagnostic KMD" >> src/REVISIONS.md
 
       - name: Build
         run: |
@@ -114,11 +115,13 @@ jobs:
           if-no-files-found: error
 
   package-windows:
-    name: sign + installer
+    name: Sign diagnostic GPU package
     needs: build-linux
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/download-artifact@v4
         with:
@@ -128,9 +131,7 @@ jobs:
       - name: Package, sign, build installer
         shell: pwsh
         env:
-          SIGN_PFX_BASE64: ${{ secrets.SIGN_PFX_BASE64 }}
-          SIGN_PFX_PASSWORD: ${{ secrets.SIGN_PFX_PASSWORD }}
-          RUN_NUMBER: ${{ github.run_number }}
+          RUN_NUMBER: "8401"
         run: ./scripts/package.ps1
 
       - uses: actions/upload-artifact@v4
@@ -139,20 +140,3 @@ jobs:
           path: |
             dist/*
           if-no-files-found: error
-
-      - name: Release
-        if: github.event_name == 'push' || inputs.release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: build-${{ github.run_number }}
-          name: Qualcomm Adreno 750 GPU Driver (SM8650) build ${{ github.run_number }}
-          target_commitish: ${{ github.sha }}
-          body_path: dist/RELEASE_NOTES.md
-          prerelease: true
-          files: |
-            dist/DroidVM-GPU-Setup.exe
-            dist/DroidVM-GPU-Setup-diag.exe
-            dist/DroidVM-GPU-Uninstall.exe
-            dist/DroidVM-GPU-Logs.cmd
-            dist/DroidVM-GPU-driver.zip
-            dist/SHA256SUMS.txt

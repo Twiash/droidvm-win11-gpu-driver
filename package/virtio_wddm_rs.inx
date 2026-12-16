@@ -73,11 +73,11 @@ AddReg = VirtioGpu_Service_AddReg
 [VirtioGpu_Service_AddReg]
 ; bring-up diagnostics (diag build) only open this key, they do not create it
 HKR, "Parameters\Bringup",, 0x00000010
-; Default DRM blob pool = DroidVM r568 12 GiB RAM + 1024 MiB drm-host-mb + 320 MiB media-host-mb (0x32c000000)
+; Default DRM blob pool = DroidVM r568 4 GiB RAM + 256 MiB drm-host-mb, no media pool
 ; 0x00010003 = DWORD + NOCLOBBER: reinstall keeps values set in registry
-HKR, "Parameters", PoolBaseLow,  0x00010003, 0x2c000000
-HKR, "Parameters", PoolBaseHigh, 0x00010003, 0x00000003
-HKR, "Parameters", PoolSizeMiB,  0x00010003, 1024
+HKR, "Parameters", PoolBaseLow,  0x00010003, 0x70000000
+HKR, "Parameters", PoolBaseHigh, 0x00010003, 0x00000001
+HKR, "Parameters", PoolSizeMiB,  0x00010003, 256
 
 [VirtioGpu_EventLog_Inst]
 AddReg = VirtioGpu_EventLog_Inst.AddReg
@@ -124,3 +124,4 @@ REG_MULTI_SZ  = 0x00010000
 REG_EXPAND_SZ = 0x00020000
 REG_DWORD     = 0x00010001
 REG_QWORD     = 0x000B0001
+
