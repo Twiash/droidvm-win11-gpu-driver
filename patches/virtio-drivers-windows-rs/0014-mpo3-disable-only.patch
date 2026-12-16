@@ -1,0 +1,54 @@
+--- a/gpu-wddm/src/lib.rs
++++ b/gpu-wddm/src/lib.rs
+@@ -286,11 +286,16 @@
+     //initial_data.DxgkDdiSwitchToHwContextList = Some(switch_to_hw_context_list);
+     //initial_data.DxgkDdiResetHwEngine = Some(reset_hw_engine);
+ 
++    // A disabled scanout may be submitted via MPO3 on WDDM 2.4 even if no
++    // overlay capability is advertised. Do not advertise actual overlay flips.
++    initial_data.DxgkDdiSetVidPnSourceAddressWithMultiPlaneOverlay3 =
++        Some(disable_only_mpo3);
+     let mut status = NtStatus::from(unsafe { DxgkInitialize(driver, registry_path, &mut initial_data) });
+     if status.is_success() {
+         WDDM24_ENABLED.store(true, Ordering::Relaxed);
+     } else {
+         warn!("WDDM 2.4 DxgkInitialize failed ({:x?}), falling back to WDDM 2.0", status);
++        initial_data.DxgkDdiSetVidPnSourceAddressWithMultiPlaneOverlay3 = None;
+         initial_data.Version = DXGKDDI_INTERFACE_VERSION_WDDM2_0;
+         status = NtStatus::from(unsafe { DxgkInitialize(driver, registry_path, &mut initial_data) });
+         WDDM24_ENABLED.store(false, Ordering::Relaxed);
+@@ -2078,6 +2083,34 @@
+ 
+     unsafe { drop(Arc::from_raw(process as *mut Process)); }
+ 
++    STATUS::SUCCESS.to_u32()
++}
++
++// Called on the synchronized display path. No allocation, locks, or tracing.
++// The adapter exposes one primary plane and no independent overlays.
++unsafe extern "C" fn disable_only_mpo3(
++    _adapter: HANDLE,
++    args: *mut DXGKARG_SETVIDPNSOURCEADDRESSWITHMULTIPLANEOVERLAY3,
++) -> NTSTATUS {
++    let Some(request) = (unsafe { args.as_ref() }) else {
++        return STATUS::INVALID_PARAMETER.to_u32();
++    };
++    if request.PlaneCount == 0 {
++        return STATUS::SUCCESS.to_u32();
++    }
++    if request.PlaneCount != 1 {
++        return STATUS::NOT_IMPLEMENTED.to_u32();
++    }
++    if request.ppPlanes.is_null() {
++        return STATUS::INVALID_PARAMETER.to_u32();
++    }
++    let Some(plane) = (unsafe { (*request.ppPlanes).as_ref() }) else {
++        return STATUS::INVALID_PARAMETER.to_u32();
++    };
++    // DXGK_PLANE_SPECIFIC_INPUT_FLAGS.Enabled is bit zero.
++    if (unsafe { plane.InputFlags.Value } & 1) != 0 {
++        return STATUS::NOT_IMPLEMENTED.to_u32();
++    }
+     STATUS::SUCCESS.to_u32()
+ }
+ 

@@ -1,7 +1,7 @@
 name: Adreno 840 ARM64 WDDM and Turnip
 on:
   push:
-    branches: [adreno840-diag]
+    branches: [adreno840-diag, adreno840-mpo3]
   workflow_dispatch:
 permissions:
   contents: read
@@ -131,7 +131,7 @@ jobs:
       - name: Package, sign, build installer
         shell: pwsh
         env:
-          RUN_NUMBER: "8401"
+          RUN_NUMBER: "8402"
         run: ./scripts/package.ps1
 
       - uses: actions/upload-artifact@v4
