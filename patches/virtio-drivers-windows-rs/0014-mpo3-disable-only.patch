@@ -46,7 +46,7 @@
 +        return STATUS::INVALID_PARAMETER.to_u32();
 +    };
 +    // DXGK_PLANE_SPECIFIC_INPUT_FLAGS.Enabled is bit zero.
-+    if (unsafe { plane.InputFlags.Value } & 1) != 0 {
++    if (unsafe { plane.InputFlags.__bindgen_anon_1.Value } & 1) != 0 {
 +        return STATUS::NOT_IMPLEMENTED.to_u32();
 +    }
      STATUS::SUCCESS.to_u32()
