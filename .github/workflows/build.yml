@@ -1,7 +1,7 @@
-name: Droid-VM wingpu ARM64 baseline
+name: Droid-VM winvpu ARM64 media test
 on:
   push:
-    branches: [upstream-wingpu-1217]
+    branches: [media-8420]
   workflow_dispatch:
 permissions:
   contents: read
@@ -89,7 +89,7 @@ jobs:
       - name: Fetch sources
         run: |
           scripts/fetch-sources.sh
-          for spec in mesa:948348eea2 virtio-drivers-windows-rs:3094b5efb6 virtio-d3d11:e9221bc1df virtio-d3d12:77989c08; do
+          for spec in mesa:948348eea2 virtio-drivers-windows-rs:7f8b1820dc virtio-d3d11:6a92a2a2aa virtio-d3d12:77989c08; do
             dir="src/${spec%:*}"
             sha="$(git -C "$dir" rev-parse HEAD)"
             [[ "$sha" == "${spec#*:}"* ]]
@@ -129,7 +129,7 @@ jobs:
       - name: Package, sign, build installer
         shell: pwsh
         env:
-          RUN_NUMBER: "8410"
+          RUN_NUMBER: "8420"
         run: ./scripts/package.ps1
 
       - uses: actions/upload-artifact@v4
@@ -138,3 +138,4 @@ jobs:
           path: |
             dist/*
           if-no-files-found: error
+

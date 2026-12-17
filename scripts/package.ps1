@@ -18,6 +18,7 @@ Copy-Item "$a64\virtio_wddm_rs.sys", "$a64\dx11um_virtio.dll", "$a64\dx12um_virt
 Copy-Item package\freedreno_icd.aarch64.json $drv
 
 Copy-Item "$a64\virtio_wddm_rs_diag.sys" "$drv\virtio_wddm_rs.sys" -Force
+Copy-Item "$a64\virtio_media.sys", "$a64\virtio_media.inf" $drv
 # ---- INF
 $inf = Get-Content package\virtio_wddm_rs.inx -Raw
 $inf = $inf.Replace('%%BUILDDATE%%', (Get-Date).ToUniversalTime().ToString('MM/dd/yyyy'))
@@ -66,5 +67,7 @@ Sign (Get-ChildItem $drv -Include *.sys, *.dll -Recurse).FullName
 if ($LASTEXITCODE) { throw 'Inf2Cat failed' }
 Sign (Join-Path $drv 'virtio_wddm_rs.cat')
 
+Sign (Join-Path $drv 'virtio_media.cat')
 Compress-Archive -Path $drv, (Join-Path $stage 'DroidVM-GPU-Test.cer') -DestinationPath "$dist\GPU840.zip"
 Get-FileHash "$dist\GPU840.zip" | Format-List
+
