@@ -1,7 +1,7 @@
-name: Droid-VM wingpu ARM64 IB checksum
+name: Droid-VM wingpu ARM64 IB2 checksum
 on:
   push:
-    branches: [checksum8411]
+    branches: [ib2-8412]
   workflow_dispatch:
 permissions:
   contents: read
@@ -105,9 +105,30 @@ jobs:
                    const uint8_t *p = (const uint8_t *)(*bo)->map + cmd->submit_offset;\
                    uint32_t h = 2166136261u;\
                    for (uint32_t j=0; j<cmd->size; ++j) h=(h^p[j])*16777619u;\
-                   cmd->pad = h;\
+                   uint32_t n=0;\
+                   const uint32_t *words=(const uint32_t *)p;\
+                   for(uint32_t w=0; w+3<cmd->size/4; w++){\
+                    if((words[w]>>28)!=7 || ((words[w]>>16)&127)!=63) continue;\
+                    uint64_t tgt=words[w+1] | ((uint64_t)words[w+2]<<32);\
+                    uint32_t len=(words[w+3]&0xfffff)*4;\
+                    for(unsigned t=0;t<nr_bos;t++){\
+                     const auto &e=queue->device->submit_bo_list[t];\
+                     if(e.presumed>tgt) continue;\
+                     struct tu_bo *buf=tu_device_lookup_bo(queue->device,e.handle);\
+                     if(!buf || buf->iova!=e.presumed || tgt-buf->iova>=buf->size) continue;\
+                     uint64_t delta=tgt-buf->iova;\
+                     if(len<=buf->size-delta && buf->map && buf->map!=MAP_FAILED){\
+                      const uint8_t *v=(const uint8_t *)buf->map+delta;\
+                      for(uint32_t j=0;j<len;j++) h=(h^v[j])*16777619u;\
+                      n++;\
+                     }\
+                     break;\
+                    }\
+                    w+=3;\
+                   }\
+                   cmd->pad = n ? h : 0;\
                 }' "$f"
-          grep -F 'cmd->pad = h;' "$f"
+          grep -F 'cmd->pad = n ? h : 0;' "$f"
           ARCH=${{ matrix.arch }} scripts/build.sh
           ccache -s || true
 
@@ -140,7 +161,7 @@ jobs:
       - name: Package, sign, build installer
         shell: pwsh
         env:
-          RUN_NUMBER: "8411"
+          RUN_NUMBER: "8412"
         run: ./scripts/package.ps1
 
       - uses: actions/upload-artifact@v4
@@ -149,4 +170,5 @@ jobs:
           path: |
             dist/*
           if-no-files-found: error
+
 
