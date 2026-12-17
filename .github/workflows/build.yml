@@ -5,116 +5,15 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  build-linux:
-    name: build ${{ matrix.arch }} (llvm-mingw)
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [arm64]
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
-      - name: Load versions
-        run: cat versions.env | grep -v '^#' >> "$GITHUB_ENV"
-
-      - name: Host packages
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q ninja-build cmake glslang-tools flex bison clang libclang-dev unzip python3-pip
-          pip3 install --break-system-packages -q 'meson>=1.6' mako pyyaml packaging
-          mkdir -p "$HOME/bin" && ln -sf "$(command -v clang)" "$HOME/bin/clang-cl"
-          echo "$HOME/bin" >> "$GITHUB_PATH"
-
-      - name: Cache toolchain and WDK
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/llvm-mingw
-            winsdk/.nuget
-          key: tc-${{ env.LLVM_MINGW }}-${{ env.NUGET_VER }}
-
-      - name: llvm-mingw
-        run: |
-          if [ ! -x ~/llvm-mingw/bin/clang ]; then
-            curl -sSLf --retry 5 -o lm.tar.xz \
-              "https://github.com/mstorsjo/llvm-mingw/releases/download/$LLVM_MINGW/llvm-mingw-$LLVM_MINGW-ucrt-ubuntu-22.04-x86_64.tar.xz"
-            mkdir -p ~/llvm-mingw && tar xf lm.tar.xz -C ~/llvm-mingw --strip-components=1 && rm lm.tar.xz
-          fi
-          echo "$HOME/llvm-mingw/bin" >> "$GITHUB_PATH"
-
-      - name: Compiler caches (ccache, Rust)
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.ccache
-            ~/.rustup
-            ~/.cargo
-            src/virtio-drivers-windows-rs/target
-            src/virtio-drivers-windows-rs/target-diag
-          key: cc-${{ matrix.arch }}-${{ hashFiles('versions.env', 'scripts/fetch-sources.sh', 'patches/**') }}-${{ github.run_id }}
-          restore-keys: |
-            cc-${{ matrix.arch }}-${{ hashFiles('versions.env', 'scripts/fetch-sources.sh', 'patches/**') }}-
-            cc-${{ matrix.arch }}-
-
-      - name: ccache wrappers for llvm-mingw
-        run: |
-          sudo apt-get install -y -q ccache
-          mkdir -p ~/ccbin
-          for t in ~/llvm-mingw/bin/*-w64-mingw32-clang ~/llvm-mingw/bin/*-w64-mingw32-clang++; do
-            printf '#!/bin/sh\nexec ccache %s "$@"\n' "$t" > ~/ccbin/$(basename "$t"); chmod +x ~/ccbin/$(basename "$t")
-          done
-          echo "$HOME/ccbin" >> "$GITHUB_PATH"
-          echo "CCACHE_DIR=$HOME/.ccache" >> "$GITHUB_ENV"
-          echo "CCACHE_MAXSIZE=3G" >> "$GITHUB_ENV"
-          echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
-          echo "CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime" >> "$GITHUB_ENV"
-
-      - name: Rust nightly + cbindgen
-        if: matrix.arch == 'arm64'
-        run: |
-          rustup toolchain install nightly --profile minimal -c rust-src
-          command -v cbindgen || cargo install cbindgen --locked -q
-
-      - name: WDK / SDK headers from NuGet
-        run: scripts/setup-winsdk.sh winsdk
-
-      - name: Fetch sources
-        run: |
-          scripts/fetch-sources.sh
-          for spec in mesa:948348eea2 virtio-drivers-windows-rs:7f8b1820dc virtio-d3d11:6a92a2a2aa virtio-d3d12:77989c08; do
-            dir="src/${spec%:*}"
-            sha="$(git -C "$dir" rev-parse HEAD)"
-            [[ "$sha" == "${spec#*:}"* ]]
-            git -C "$dir" diff --exit-code --ignore-submodules
-          done
-      - name: Build
-        run: |
-          ARCH=${{ matrix.arch }} scripts/build.sh
-          ccache -s || true
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: bin-${{ matrix.arch }}
-          path: |
-            out/${{ matrix.arch }}/*.dll
-            out/${{ matrix.arch }}/*.sys
-            out/${{ matrix.arch }}/*.inf
-            out/${{ matrix.arch }}/*.pdb
-            out/${{ matrix.arch }}/*.obj
-            src/REVISIONS.md
-          if-no-files-found: error
-
   package-windows:
     name: Sign diagnostic GPU package
-    needs: build-linux
+
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -123,6 +22,8 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
+          github-token: ${{ github.token }}
+          run-id: 50085616203
           pattern: bin-*
           path: bin
 
@@ -130,7 +31,14 @@ jobs:
         shell: pwsh
         env:
           RUN_NUMBER: "8420"
-        run: ./scripts/package.ps1
+        run: |
+          $file = "bin/bin-arm64/arm64/virtio_media.inf"
+          $text = Get-Content $file -Raw
+          $text = $text.Remove($text.IndexOf('[VirtioMedia_Mft_AddReg]'),$text.IndexOf('[VirtioMedia_Files.Drivers]')-$text.IndexOf('[VirtioMedia_Mft_AddReg]'))
+          $text = $text.Replace(', VirtioMedia_Mft_AddReg','') -replace '(?m)^mft_.*$', ''
+          if ($text -match 'encoder_.*dll') { throw 'Unexpected MFT references' }
+          Set-Content $file $text -Encoding ascii
+          ./scripts/package.ps1
 
       - uses: actions/upload-artifact@v4
         with:
@@ -138,4 +46,5 @@ jobs:
           path: |
             dist/*
           if-no-files-found: error
+
 
