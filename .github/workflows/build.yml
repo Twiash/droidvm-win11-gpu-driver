@@ -1,7 +1,7 @@
-name: Droid-VM wingpu ARM64 baseline
+name: Droid-VM wingpu ARM64 IB checksum
 on:
   push:
-    branches: [upstream-wingpu-1217]
+    branches: [checksum8411]
   workflow_dispatch:
 permissions:
   contents: read
@@ -97,6 +97,17 @@ jobs:
           done
       - name: Build
         run: |
+          f=src/mesa/src/freedreno/vulkan/tu_knl_drm_virtio.cc
+          grep -F 'cmd->submit_idx = (*bo)->submit_bo_list_idx;' "$f"
+          sed -i '/cmd->submit_idx = (\*bo)->submit_bo_list_idx;/a\
+                cmd->pad = 0;\
+                if ((*bo)->map && (*bo)->map != MAP_FAILED && (uint64_t)cmd->submit_offset + cmd->size <= (*bo)->size) {\
+                   const uint8_t *p = (const uint8_t *)(*bo)->map + cmd->submit_offset;\
+                   uint32_t h = 2166136261u;\
+                   for (uint32_t j=0; j<cmd->size; ++j) h=(h^p[j])*16777619u;\
+                   cmd->pad = h;\
+                }' "$f"
+          grep -F 'cmd->pad = h;' "$f"
           ARCH=${{ matrix.arch }} scripts/build.sh
           ccache -s || true
 
@@ -129,7 +140,7 @@ jobs:
       - name: Package, sign, build installer
         shell: pwsh
         env:
-          RUN_NUMBER: "8410"
+          RUN_NUMBER: "8411"
         run: ./scripts/package.ps1
 
       - uses: actions/upload-artifact@v4
@@ -138,3 +149,4 @@ jobs:
           path: |
             dist/*
           if-no-files-found: error
+
