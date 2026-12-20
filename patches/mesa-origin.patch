@@ -9,6 +9,22 @@
              memset(bo->map, 0, bo->size);
              if ((mem_property & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) &&
                  !(mem_property & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT))
+@@ -1957,6 +1959,15 @@
+     * before the renderer->get_blob() callback.. the blob_id
+     * is used to link the created bo to the get_blob() call
+     */
++#ifdef _WIN32
++   /* Experimental private coherent allocation hint for paired renderer. */
++   if (cache_key && vdev->vdrm->supports_guest_alloc &&
++       (mem_property & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) &&
++       !(flags & TU_BO_ALLOC_GPU_READ_ONLY) && getenv("TU_META_DIRECT")) {
++      req.flags |= 0x40000000u;
++      mesa_logw("META private bytes=%llu props=%u", (unsigned long long)size, (unsigned)mem_property);
++   }
++#endif
+    req.blob_id = p_atomic_inc_return(&vdev->next_blob_id);;
+ 
+    uint32_t handle;
 @@ -2005,6 +2007,12 @@
     if (lazy_vma)
        lazy_vma->msm.backs_lazy_bo = true;

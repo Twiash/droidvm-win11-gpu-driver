@@ -1,7 +1,7 @@
 name: Droid-VM winvpu ARM64 media test
 on:
   push:
-    branches: [origin-8420]
+    branches: [meta-8420]
   workflow_dispatch:
 permissions:
   contents: read
@@ -90,7 +90,7 @@ jobs:
           sed -n '1,36p;75,76p;123,144p;146,147p' scripts/build.sh > scripts/turnip.sh
           sed -i 's@ src/gallium/targets/wgl/glum_virtio.dll@@;s@ "$OUT/glum_virtio.dll"@@' scripts/turnip.sh
           bash scripts/turnip.sh
-          grep -qa 'ORIGIN create' out/arm64/vulkan_freedreno.dll
+          grep -qa 'META private' out/arm64/vulkan_freedreno.dll
           grep -qa 'ORIGIN mapped' out/arm64/vulkan_freedreno.dll
       - uses: actions/upload-artifact@v4
         with:
