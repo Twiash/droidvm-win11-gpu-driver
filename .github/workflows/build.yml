@@ -1,7 +1,7 @@
 name: Droid-VM winvpu ARM64 media test
 on:
   push:
-    branches: [media-8420]
+    branches: [origin-8420]
   workflow_dispatch:
 permissions:
   contents: read
@@ -77,65 +77,22 @@ jobs:
           echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
           echo "CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime" >> "$GITHUB_ENV"
 
-      - name: Rust nightly + cbindgen
-        if: matrix.arch == 'arm64'
-        run: |
-          rustup toolchain install nightly --profile minimal -c rust-src
-          command -v cbindgen || cargo install cbindgen --locked -q
-
       - name: WDK / SDK headers from NuGet
         run: scripts/setup-winsdk.sh winsdk
 
-      - name: Fetch sources
+      - name: Build diagnostic Turnip only
         run: |
-          scripts/fetch-sources.sh
-          for spec in mesa:948348eea2 virtio-drivers-windows-rs:7f8b1820dc virtio-d3d11:6a92a2a2aa virtio-d3d12:77989c08; do
-            dir="src/${spec%:*}"
-            sha="$(git -C "$dir" rev-parse HEAD)"
-            [[ "$sha" == "${spec#*:}"* ]]
-            git -C "$dir" diff --exit-code --ignore-submodules
-          done
-      - name: Build
-        run: |
-          ARCH=${{ matrix.arch }} scripts/build.sh
-          ccache -s || true
-
+          git clone -q --depth 1 -b wingpu https://github.com/Droid-VM/mesa src/mesa
+          git clone -q --depth 1 -b wip/winvpu https://github.com/Droid-VM/virtio-d3d11 src/virtio-d3d11
+          test "$(git -C src/mesa rev-parse HEAD)" = 948348eea23123bc5d4b12e861be60d24632ee20
+          test "$(git -C src/virtio-d3d11 rev-parse HEAD)" = 6a92a2a2aa223f22adc632646358e47fd0c958c2
+          git -C src/mesa apply "$PWD/patches/mesa-origin.patch"
+          sed -n '1,36p;75,76p;123,144p;146,147p' scripts/build.sh > scripts/turnip.sh
+          sed -i 's@ src/gallium/targets/wgl/glum_virtio.dll@@;s@ "$OUT/glum_virtio.dll"@@' scripts/turnip.sh
+          bash scripts/turnip.sh
+          grep -qa 'ORIGIN create' out/arm64/vulkan_freedreno.dll
+          grep -qa 'ORIGIN mapped' out/arm64/vulkan_freedreno.dll
       - uses: actions/upload-artifact@v4
         with:
-          name: bin-${{ matrix.arch }}
-          path: |
-            out/${{ matrix.arch }}/*.dll
-            out/${{ matrix.arch }}/*.sys
-            out/${{ matrix.arch }}/*.inf
-            out/${{ matrix.arch }}/*.pdb
-            out/${{ matrix.arch }}/*.obj
-            src/REVISIONS.md
-          if-no-files-found: error
-
-  package-windows:
-    name: Sign diagnostic GPU package
-    needs: build-linux
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: bin-*
-          path: bin
-
-      - name: Package, sign, build installer
-        shell: pwsh
-        env:
-          RUN_NUMBER: "8420"
-        run: ./scripts/package.ps1
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: DroidVM-GPU
-          path: |
-            dist/*
-          if-no-files-found: error
-
+          name: origin-turnip
+          path: out/arm64/vulkan_freedreno.dll

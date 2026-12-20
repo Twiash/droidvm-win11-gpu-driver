@@ -1,0 +1,53 @@
+--- a/src/freedreno/vulkan/tu_knl_drm_virtio.cc
++++ b/src/freedreno/vulkan/tu_knl_drm_virtio.cc
+@@ -1913,6 +1913,8 @@
+          bo->cache_key = cache_key;
+          result = tu_bo_map(dev, bo, NULL);
+          if (result == VK_SUCCESS) {
++            if (bo->size == 67108864)
++               mesa_logw("ORIGIN cache_zero res=%u handle=%u", (unsigned)bo->res_id, (unsigned)cached.gem_handle);
+             memset(bo->map, 0, bo->size);
+             if ((mem_property & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) &&
+                 !(mem_property & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT))
+@@ -2005,6 +2007,12 @@
+    if (lazy_vma)
+       lazy_vma->msm.backs_lazy_bo = true;
+ 
++#ifdef _WIN32
++   if (size == 67108864)
++      mesa_logw("ORIGIN create res=%u handle=%u blob=%llu props=%u flags=%u name=%.64s",
++                (unsigned)res_id, (unsigned)handle, (unsigned long long)req.blob_id,
++                (unsigned)mem_property, (unsigned)blob_flags, name ? name : "?");
++#endif
+    /* We don't use bo->name here because for the !TU_DEBUG=bo case bo->name is NULL. */
+    tu_bo_set_kernel_name(dev, bo, name);
+ 
+--- a/src/virtio/vdrm/vdrm_wddm.c
++++ b/src/virtio/vdrm/vdrm_wddm.c
+@@ -1472,6 +1472,8 @@
+       *size = bytes;
+    residency_make_resident(w, ai.hAllocation, bytes);
+ 
++   if (bytes == 67108864)
++      mesa_logw("ORIGIN alias res=%u handle=%u", (unsigned)res_info.id, (unsigned)handle);
+    WDDM_DEBUG("alloc_to_handle: kmt=0x%x res_id=%u size=%llu -> handle=%u\n",
+               kmt, res_info.id, (unsigned long long)bytes, handle);
+    return handle;
+@@ -1553,6 +1555,8 @@
+       goto out;
+ 
+    w->allocs[handle - 1].map = map.ptr.ptr;
++   if (w->allocs[handle - 1].size == 67108864)
++      mesa_logw("ORIGIN mapped res=%u handle=%u", (unsigned)w->allocs[handle - 1].res_id, (unsigned)handle);
+    ret = map.ptr.ptr;
+ 
+ out:
+@@ -1577,6 +1581,8 @@
+    if (!table_remove(w, handle, &alloc))
+       return;
+ 
++   if (alloc.size == 67108864)
++      mesa_logw("ORIGIN close_begin res=%u handle=%u mapped=%u", (unsigned)alloc.res_id, (unsigned)handle, alloc.map != NULL ? 1u : 0u);
+    if (alloc.map) {
+       VIRTIO_WDDM_BlobMap unmap = {0};
+ 
